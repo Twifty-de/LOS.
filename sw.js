@@ -1,16 +1,15 @@
-const CACHE='los-shell-v048-skandi';
+const VERSION='0.49.0',CACHE='los-shell-v049-usability';
 const FILES=['./index.html','./manifest.webmanifest','./version.json','./icon-192.png','./icon-512.png'];
-self.addEventListener('install',e=>e.waitUntil(caches.open(CACHE).then(c=>c.addAll(FILES.map(f=>new Request(new URL(f,self.registration.scope),{cache:'reload'}))))));
-self.addEventListener('activate',e=>e.waitUntil(caches.keys().then(keys=>Promise.all(keys.filter(k=>k.startsWith('los-shell-')&&k!==CACHE).map(k=>caches.delete(k)))).then(()=>self.clients.claim())));
-self.addEventListener('message',e=>{ if(e.data&&e.data.type==='SKIP_WAITING') self.skipWaiting(); });
-self.addEventListener('fetch',e=>{
-  if(e.request.method!=='GET'||new URL(e.request.url).origin!==self.location.origin) return;
-  if(e.request.mode==='navigate'){
-    e.respondWith(fetch(e.request).catch(()=>caches.match('./index.html')));
-    return;
-  }
-  const url=new URL(e.request.url);
-  if(FILES.some(f=>new URL(f,self.registration.scope).href===url.href)){
-    e.respondWith(caches.match(e.request).then(r=>r||fetch(e.request)));
-  }
+self.addEventListener('install',event=>event.waitUntil((async()=>{
+ const entries=await Promise.all(FILES.map(async path=>{const url=new URL(path,self.registration.scope),response=await fetch(new Request(url,{cache:'reload'}));if(!response.ok)throw Error('Missing '+path);return [url,response]}));
+ const html=await entries[0][1].clone().text(),version=await entries[2][1].clone().json();
+ if(version.version!==VERSION||!html.includes("const APP_VERSION='"+VERSION+"'"))throw Error('Release not yet consistent');
+ const cache=await caches.open(CACHE);await Promise.all(entries.map(([url,response])=>cache.put(url,response)));
+})()));
+self.addEventListener('activate',event=>event.waitUntil((async()=>{const keys=await caches.keys();await Promise.all(keys.filter(k=>k.startsWith('los-shell-')&&k!==CACHE).map(k=>caches.delete(k)));await self.clients.claim()})()));
+self.addEventListener('message',event=>{if(event.data?.type==='SKIP_WAITING')self.skipWaiting()});
+self.addEventListener('fetch',event=>{const req=event.request,url=new URL(req.url);if(req.method!=='GET'||url.origin!==self.location.origin)return;
+ if(req.mode==='navigate'){event.respondWith(fetch(req).catch(async()=>{const cache=await caches.open(CACHE);return (await cache.match(new URL('./index.html',self.registration.scope)))||Response.error()}));return}
+ if(url.pathname===new URL('./version.json',self.registration.scope).pathname)return;
+ if(FILES.some(f=>new URL(f,self.registration.scope).href===url.href))event.respondWith((async()=>{const cache=await caches.open(CACHE);return (await cache.match(req))||fetch(req)})());
 });
