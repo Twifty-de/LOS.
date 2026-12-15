@@ -715,7 +715,7 @@ for(const [width,height] of [[800,480],[360,780]]){
       const [first,second]=proposal.legs;
       const planned=await search();
       assert.match(planned,/Aufbruch .*\(laut Fahrplan\).*Ankunft .*\(laut Fahrplan\).*Umstieg .*laut Fahrplan, ohne Prognosen/);
-      assert.match(await page.innerText('.altoriginhint'),/Suche ändern.*aktuellen Standort/);
+      assert.equal(await page.innerText('#altorigin'),'Start ändern');
       if(keyboard){
         first.origin.departureTimeEstimated=iso(36);
         first.destination.arrivalTimeEstimated=iso(46);
