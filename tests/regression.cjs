@@ -50,7 +50,7 @@ test('Suche trennt IDs, ordnet Adresse und Praxis zu und erhält Favoriten', asy
   await page.keyboard.press('Enter');
   await page.fill('#destination','Lorenzkirche');
   await page.press('#destination','Enter');
-  await page.waitForSelector('.search-hit');
+  await page.waitForSelector('#suggestions[aria-busy=false] .search-hit');
   assert.deepEqual(await page.evaluate(()=>found.map(n=>n.id)),['A','B']);
   await page.press('#destination','ArrowDown');
   await page.keyboard.press('Enter');
@@ -195,7 +195,7 @@ test('Teilausfall, Entprellung und Abbruch einer laufenden Suche',async t=>{
   await page.fill('#destination','Leer');
   await page.waitForSelector('.search-retry');
   assert.deepEqual(calls,['Leer','Leer']);
-  assert.match(await page.innerText('#suggestions'),/Ein Suchdienst/);
+  assert.match(await page.innerText('#suggestions'),/Photon gerade nicht erreichbar/);
   const pending=page.waitForRequest(r=>r.url().includes('name_sf=Langsam'));
   await page.fill('#destination','Langsam');
   await page.press('#destination','Enter');
@@ -205,7 +205,7 @@ test('Teilausfall, Entprellung und Abbruch einer laufenden Suche',async t=>{
   await page.waitForSelector('.search-hit');
   await page.waitForTimeout(500);
   assert.equal(await page.innerText('.search-hit strong'),'Neu');
-  assert.match(await page.innerText('#suggestions'),/Ein Suchdienst/);
+  assert.match(await page.innerText('#suggestions'),/Photon gerade nicht erreichbar/);
 });
 
 test('Defekte lokale Einträge blockieren Start und Nachbarhaltestellen nicht',async t=>{
@@ -221,4 +221,52 @@ test('Defekte lokale Einträge blockieren Start und Nachbarhaltestellen nicht',a
   await page.tap('#standby');
   await page.tap('[data-home=board]');
   assert.match(await page.innerText('#results'),/gültige Wegzeiten/);
+});
+
+for(const first of ['Photon','VGN']){
+  test(first+' liefert bedienbare Teiltreffer, Fokus und getrennte IDs bleiben erhalten',async t=>{
+    const page=await open(t);
+    let resolve;
+    const promise=new Promise(done=>{resolve=done});
+    t.after(resolve);
+    const names=['Lorenzkirche','Lorenzkirche Süd'];
+    await page.route('https://**/*',async route=>{
+      const photon=route.request().url().includes('photon.komoot');
+      if(photon!==(first==='Photon'))await promise;
+      return respond(route,photon?{features:names.map(name=>feature({name,osm_key:'railway',osm_value:'station',city:'Nürnberg'}))}
+        :{locations:[stop('A',names[0]),stop('B',names[1]),stop('C',names[0])]});
+    });
+    await page.tap('#standby');
+    await page.tap('[data-home=route-search]');
+    await page.fill('#destination',names[0]);
+    await page.waitForSelector('#suggestions[aria-busy=true] .search-hit');
+    await page.press('#destination','ArrowDown');
+    await page.keyboard.press('ArrowDown');
+    const selected=await page.locator(':focus strong').innerText();
+    resolve();
+    await page.waitForSelector('#suggestions[aria-busy=false] .search-hit');
+    assert.equal(await page.locator(':focus strong').innerText(),selected);
+    assert.ok(await page.locator('.search-hit').nth(1).evaluate(el=>el===document.activeElement));
+    assert.deepEqual(await page.evaluate(()=>found.map(n=>n.id).sort()),['A','B','C']);
+  });
+}
+
+test('Später VGN-Ausfall lässt die gewählte Photon-Adresse bedienbar',async t=>{
+  const page=await open(t);
+  let fail;
+  const delayed=new Promise(resolve=>{fail=resolve});
+  t.after(fail);
+  await page.route('https://**/*',async route=>{
+    if(route.request().url().includes('STOPFINDER')){await delayed;return route.abort()}
+    return respond(route,{features:[feature({type:'house',street:'Königstraße',housenumber:'12',city:'Nürnberg'})]});
+  });
+  await page.tap('#standby');
+  await page.tap('[data-home=route-search]');
+  await page.fill('#destination','Königstraße 12');
+  await page.waitForSelector('#suggestions[aria-busy=true] .search-hit');
+  await page.press('#destination','ArrowDown');
+  fail();
+  await page.waitForSelector('#suggestions[aria-busy=false] .search-hit');
+  assert.match(await page.innerText('#suggestions'),/VGN gerade nicht erreichbar/);
+  assert.match(await page.locator(':focus').innerText(),/Königstraße 12\nAdresse/);
 });

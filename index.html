@@ -658,23 +658,40 @@ function rankSearchPlaces(items,q){
  return (strong.length?strong:kept).sort((a,b)=>b.score-a.score||a.sourceOrder-b.sourceOrder).slice(0,24);
 }
 
-let searchAbort=null,searchFilter='all',searchExpanded=false,searchErrors=0,searchQuery='',searchBusy=false;
+let searchAbort=null,searchFilter='all',searchExpanded=false,searchErrors=[],searchQuery='',searchBusy=false;
 const searchIcons={stop:'<path d="M5 19h14M6 16V7a3 3 0 0 1 3-3h6a3 3 0 0 1 3 3v9M6 10h12M9 16h.01M15 16h.01m-6 3-2 2m8-2 2 2"/>',street:'<path d="m8 3-4 18m12-18 4 18M12 3v3m0 4v4m0 4v3"/>',address:'<path d="m3 10 9-7 9 7v10H3zM9 20v-7h6v7"/>',poi:'<path d="M20 10c0 5-8 10-8 10S4 15 4 10a8 8 0 1 1 16 0Z"/><circle cx="12" cy="10" r="2.5"/>',locality:'<path d="M3 21V10l6-3v14m0 0V3l8 4v14m0 0v-8l4 2v6M1 21h22"/>'};
 function cancelDestinationSearch(){++searchSeq;clearTimeout(searchTimer);searchAbort?.abort();searchAbort=null;searchBusy=false;$('suggestions').setAttribute('aria-busy','false');}
 function syncSearchChrome(){const typed=$('destination').value.trim().length>0;$('searchclear').hidden=!typed;$('searchquick').hidden=typed&&$('destination').value.trim()!==selectedTarget; if(!typed)$('suggestions').replaceChildren();}
 function searchNotice(el,msg){const p=document.createElement('p');p.className='search-note';p.setAttribute('role','status');p.textContent=msg;el.append(p);}
 function searchButton(label,action,cls=''){const b=document.createElement('button');b.type='button';b.textContent=label;b.className=cls;b.onclick=action;return b;}
+const searchHitPlaces=new WeakMap();
 function renderSearchResults(){
- const el=$('suggestions');el.replaceChildren();el.setAttribute('aria-busy',String(searchBusy));if(searchBusy){searchNotice(el,'Suche nach passenden Zielen …');return}
- if(!searchQuery||searchQuery!==$('destination').value.trim())return;
- if(!found.length){searchNotice(el,searchErrors===2?'Suche gerade nicht erreichbar. Bitte erneut versuchen.':searchErrors?'Ein Suchdienst ist gerade nicht erreichbar. Die übrige Suche ergab keine Treffer.':'Kein passendes Ziel gefunden. Versuch den Namen mit Ort oder die genaue Adresse.');if(searchErrors)el.append(searchButton('Erneut suchen',searchDest,'search-retry'));return}
+ const focused=document.activeElement, selected=searchHitPlaces.get(focused);
+ const oldRow=selected?[...$('suggestions').querySelectorAll('.search-hit')].indexOf(focused):-1;
+ const el=$('suggestions');el.replaceChildren();el.setAttribute('aria-busy',String(searchBusy));if(!searchQuery||searchQuery!==$('destination').value.trim())return;
+ const failure=searchErrors.length?searchErrors.join(' und ')+' gerade nicht erreichbar. ':'';
+ if(!found.length){
+  searchNotice(el,failure+(searchBusy?'Suche nach passenden Zielen …':searchErrors.length?'Keine Treffer verfügbar. Bitte erneut versuchen.':'Kein passendes Ziel gefunden. Versuch den Namen mit Ort oder die genaue Adresse.'));
+  if(!searchBusy&&searchErrors.length)el.append(searchButton('Erneut suchen',searchDest,'search-retry'));
+  return;
+ }
+ let focusPlace;
+ if(selected){
+  // Auch einen bereits gewählten ähnlichen Treffer bei späteren exakten Treffern erhalten.
+  const at=found.findIndex(n=>sameSearchPlace(n,selected));
+  focusPlace=at<0?selected:found.splice(at,1)[0];
+  const rows=found.filter(n=>searchFilter==='all'||n.kind===searchFilter);
+  const anchor=rows[oldRow];
+  found.splice(anchor?found.indexOf(anchor):found.length,0,focusPlace);
+ }
+ if(!found.some(n=>n.kind===searchFilter))searchFilter='all';
  const groups=[['all','Alle'],['poi','Orte'],['street','Straßen'],['address','Adressen'],['stop','Haltestellen'],['locality','Stadtteile']];
  const available=groups.filter(([key])=>key==='all'||found.some(n=>n.kind===key));if(available.length>2){const filters=document.createElement('div');filters.className='search-filters';filters.setAttribute('aria-label','Treffertyp');for(const [key,label] of available){const b=searchButton(label,()=>{searchFilter=key;searchExpanded=false;renderSearchResults();},'search-filter');b.setAttribute('aria-pressed',String(searchFilter===key));filters.append(b)}el.append(filters)}
  const matches=found.filter(n=>searchFilter==='all'||n.kind===searchFilter),visible=matches.slice(0,searchExpanded?24:6);
  const head=document.createElement('div');head.className='search-result-head';head.textContent=(found.some(n=>n.strong)?'Passende Ziele':'Ähnliche Treffer')+' · '+matches.length;el.append(head);
- for(const n of visible){const b=document.createElement('button');b.type='button';b.className='search-hit';const icon=document.createElement('span');icon.className='search-hit-icon';icon.setAttribute('aria-hidden','true');icon.innerHTML='<svg viewBox="0 0 24 24">'+(searchIcons[n.kind]||searchIcons.poi)+'</svg>';const content=document.createElement('span');content.className='search-hit-content';const title=document.createElement('strong');title.textContent=n.title;const sub=document.createElement('small');sub.textContent=[n.label,n.subtitle].filter(Boolean).join(' · ');content.append(title,sub);const arrow=document.createElement('span');arrow.className='search-hit-arrow';arrow.textContent='›';arrow.setAttribute('aria-hidden','true');b.append(icon,content,arrow);b.onclick=()=>chooseTarget(n);el.append(b)}
+ for(const n of visible){const b=document.createElement('button');b.type='button';b.className='search-hit';const icon=document.createElement('span');icon.className='search-hit-icon';icon.setAttribute('aria-hidden','true');icon.innerHTML='<svg viewBox="0 0 24 24">'+(searchIcons[n.kind]||searchIcons.poi)+'</svg>';const content=document.createElement('span');content.className='search-hit-content';const title=document.createElement('strong');title.textContent=n.title;const sub=document.createElement('small');sub.textContent=[n.label,n.subtitle].filter(Boolean).join(' · ');content.append(title,sub);const arrow=document.createElement('span');arrow.className='search-hit-arrow';arrow.textContent='›';arrow.setAttribute('aria-hidden','true');b.append(icon,content,arrow);searchHitPlaces.set(b,n);b.onclick=()=>chooseTarget(n);el.append(b);if(n===focusPlace)b.focus({preventScroll:true})}
  if(matches.length>6)el.append(searchButton(searchExpanded?'Weniger anzeigen':'Weitere '+(matches.length-6)+' Treffer',()=>{searchExpanded=!searchExpanded;renderSearchResults();},'search-more'));
- if(searchErrors)searchNotice(el,'Ein Suchdienst ist gerade nicht erreichbar. Die übrigen Treffer bleiben nutzbar.');
+ if(failure||searchBusy)searchNotice(el,failure+(searchBusy?'Weitere Ziele werden gesucht …':'Die übrigen Treffer bleiben nutzbar.'));
  const note=document.createElement('small');note.className='search-credit';note.append('Orte: ');const credit=document.createElement('a');credit.href='https://www.openstreetmap.org/copyright';credit.textContent='© OpenStreetMap';credit.target='_blank';credit.rel='noopener';note.append(credit,' · Haltestellen: VGN');el.append(note);
 }
 async function searchJson(url,signal,timeout){
@@ -683,15 +700,33 @@ async function searchJson(url,signal,timeout){
 }
 async function photonSearch(q,signal){const gps=originKind==='gps'&&gpsFix?String(gpsFix.coord).split(':').map(Number):null;const p=new URLSearchParams({q,limit:'20',lang:'de',lat:String(Number.isFinite(gps?.[1])?gps[1].toFixed(2):49.40),lon:String(Number.isFinite(gps?.[0])?gps[0].toFixed(2):11.14),bbox:'9.5,48.5,12.5,50.5'});return photonPlaces(await searchJson('https://photon.komoot.io/api/?'+p,signal,9000))}
 async function searchDest(){
- cancelDestinationSearch();const q=$('destination').value.trim(),seq=searchSeq;found=[];searchQuery=q;searchFilter='all';searchExpanded=false;searchErrors=0;syncSearchChrome();
+ cancelDestinationSearch();const q=$('destination').value.trim(),seq=searchSeq;found=[];searchQuery=q;searchFilter='all';searchExpanded=false;searchErrors=[];syncSearchChrome();
  if(q.length<3){$('suggestions').replaceChildren();if(q.length)searchNotice($('suggestions'),'Mindestens 3 Zeichen eingeben.');return}
  const controller=new AbortController();searchAbort=controller;searchBusy=true;renderSearchResults();
  const p=new URLSearchParams({outputFormat:'RapidJSON',language:'de',stateless:'1',coordOutputFormat:'WGS84[dd.ddddd]',locationServerActive:'1',type_sf:'stop',name_sf:q});
- const results=await Promise.allSettled([photonSearch(q,controller.signal),searchJson(base+'XML_STOPFINDER_REQUEST?'+p,controller.signal,9000).then(vgnPlaces)]);
- if(seq!==searchSeq||controller.signal.aborted)return;
- searchErrors=results.filter(x=>x.status==='rejected').length;let items=results.flatMap(x=>x.status==='fulfilled'?x.value:[]);found=rankSearchPlaces(items,q);
- if(!found.some(n=>n.strong)&&q.includes('&')&&!controller.signal.aborted){try{items.push(...await photonSearch(q.replace(/&/g,' '),controller.signal));if(seq!==searchSeq||controller.signal.aborted)return;found=rankSearchPlaces(items,q)}catch(e){}}
- if(seq!==searchSeq||controller.signal.aborted)return;searchBusy=false;renderSearchResults();
+ const items={Photon:[],VGN:[]};
+ let pending=2;
+ const current=()=>seq===searchSeq&&!controller.signal.aborted;
+ async function receive(source,request){
+  let places;
+  try{places=await request}catch{
+   if(!current())return;
+   if(!searchErrors.includes(source))searchErrors.push(source);
+  }
+  if(!current())return;
+  if(places){items[source].push(...places);searchErrors=searchErrors.filter(name=>name!==source)}
+  found=rankSearchPlaces([...items.Photon,...items.VGN],q);
+  pending--;
+  searchBusy=pending>0||needsRetry();
+  renderSearchResults();
+ }
+ let retried=false;
+ function needsRetry(){return !retried&&q.includes('&')&&!found.some(n=>n.strong)}
+ await Promise.all([receive('Photon',photonSearch(q,controller.signal)),receive('VGN',searchJson(base+'XML_STOPFINDER_REQUEST?'+p,controller.signal,9000).then(vgnPlaces))]);
+ if(current()&&needsRetry()){
+  retried=true;pending++;
+  await receive('Photon',photonSearch(q.replace(/&/g,' '),controller.signal));
+ }
 }
 function resetDestinationSearch(){cancelDestinationSearch();found=[];searchQuery='';$('suggestions').replaceChildren();syncSearchChrome();}
 $('destination').addEventListener('input',()=>{resetDestinationSearch();if($('destination').value.trim().length>=3)searchTimer=setTimeout(searchDest,450);else if($('destination').value.trim())searchNotice($('suggestions'),'Mindestens 3 Zeichen eingeben.');});
