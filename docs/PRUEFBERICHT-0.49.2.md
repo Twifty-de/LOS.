@@ -21,6 +21,16 @@ Chromium 156, Einstieg über die Standby-Uhr der lokal per HTTP ausgelieferten A
 - **Darstellung:** 1024 × 600, 800 × 480, 360 × 780, 780 × 360 und 1440 × 900. OLED Night, Skandi Warm, Transit Mono, Glass Metro und Timetable Pro wurden in der Viewport-Matrix geprüft.
 - **PWA:** Installation von 0.49.1 mit nativem Service Worker. Nach dem Dateiaustausch das Update über den App-Dialog anwenden, Versionswechsel und Bereinigung des alten Shell-Caches prüfen. Anschließend die Seite schließen und in einem neuen Tab desselben offline geschalteten Browserprofils wieder öffnen.
 
+**Ergebnis:** 24 Browserfälle bestanden, 0 fehlgeschlagen, 0 übersprungen. Nach dem Offline-Start waren der markierte Favorit, Skandi Warm und der individuell eingestellte Puffer von sieben Minuten erhalten.
+
+| Querformat mit langen Zielnamen | Frische Daten | Beide Abrufe fehlerhaft | Ein später Fehler | Veraltete Daten |
+| --- | ---: | ---: | ---: | ---: |
+| 1024 × 600 | 5 | 4 | 5 | 4 |
+| 800 × 480 | 4 | 3 | 4 | 3 |
+| 780 × 360 | 2 | 2 | 2 | 2 |
+
+Die Zahlen geben vollständig sichtbare Abfahrten auf der ersten Seite an. Ein erster Test erwartete bei jeder Warnung weniger Zeilen. Bei 780 × 360 passten die Warnungen in den freien Raum unter zwei mehrzeiligen Zielen. Der Test prüft hier die tatsächlichen Grenzen und Scrollmaße. Die ursprünglichen Fälle mit kurzen Zielen prüfen weiterhin, dass die Anzahl bei zwei Fehlern abnimmt.
+
 ## Bildschirmfotos
 
 Der Monitor zeigt synthetische Abfahrten in Skandi Warm. „Musterwald“ ist die empfohlene erreichbare Fahrt.
