@@ -290,3 +290,63 @@ test('Alternative ab gewähltem Start erst nach bewusster Wahl öffnen', async t
   await page.tap('#altsearch');
   await page.waitForFunction(()=>document.querySelector('#altstatus').textContent.includes('keine passende'));
 });
+
+for(const [width,height] of [[800,480],[360,780]]){
+  test('Sollzeiten, Prognosen und Bedienung bei '+width+' × '+height,async t=>{
+    const page=await open(t);
+    await page.setViewportSize({width,height});
+    const start=Date.now();
+    const iso=m=>new Date(start+m*60000).toISOString();
+    const leg=(number,a,b,dep,arr)=>({transportation:{number},
+      origin:{name:a,departureTimePlanned:iso(dep)},destination:{name:b,arrivalTimePlanned:iso(arr)}});
+    const original={legs:[leg('U1','Start','Ziel',32,51)]};
+    const proposal={legs:[leg('U2','Start','Mitte',35,45),leg('U3','Mitte','Ziel',50,60)]};
+    let journeys=[original];
+    await page.route('https://**/*',route=>route.request().url().includes('STOPFINDER')?
+      respond(route,{locations:[stop('A','Nürnberg Langwasser Süd'),stop('B','Nürnberg Hauptbahnhof')]}):
+      respond(route,{journeys}));
+    await page.tap('#standby');
+    await page.tap('[data-home=route-search]');
+    await page.locator('[data-target]').first().tap();
+    for(const keyboard of [false,true]){
+      journeys=[original];
+      await page.locator('.trip .focusselect').first().tap();
+      journeys=[{...original,isCancelled:true}];
+      await page.tap('#focusrefresh');
+      await page.waitForSelector('#altsearch');
+      journeys=[proposal];
+      const search=async()=>{
+        await page.tap('#altsearch');
+        await page.waitForSelector('#altchoose');
+        return page.innerText('#altstatus');
+      };
+      const [first,second]=proposal.legs;
+      const planned=await search();
+      assert.match(planned,/Aufbruch .*\(laut Fahrplan\).*Ankunft .*\(laut Fahrplan\).*Umstieg .*laut Fahrplan, ohne Prognosen/);
+      assert.match(await page.innerText('.altoriginhint'),/Suche ändern.*aktuellen Standort/);
+      if(keyboard){
+        first.origin.departureTimeEstimated=iso(36);
+        first.destination.arrivalTimeEstimated=iso(46);
+        assert.match(await search(),/Aufbruch .*\(Prognose\).*Ankunft .*\(laut Fahrplan\).*nur teilweise mit Prognose/);
+        second.origin.departureTimeEstimated=iso(52);
+        second.destination.arrivalTimeEstimated=iso(63);
+        assert.match(await search(),/Aufbruch .*\(Prognose\).*Ankunft .*\(Prognose\).*6 min \(mit Ankunfts- und Abfahrtsprognose\)/);
+        for(let i=0;i<6&&!await page.locator('#altchoose').evaluate(el=>el===document.activeElement);i++)
+          await page.keyboard.press('Tab');
+        assert.ok(await page.locator('#altchoose').evaluate(el=>el===document.activeElement));
+        await page.keyboard.press('Enter');
+      }else{
+        await page.tap('#altchoose');
+      }
+      await page.waitForSelector('#altsearch',{state:'hidden'});
+      assert.equal(await page.evaluate(()=>focusTrip.trip.rides[0].transportation.number),'U2');
+      journeys=[original];
+      if(keyboard){
+        assert.ok(await page.locator('#focusback').evaluate(el=>el===document.activeElement));
+        await page.keyboard.press('Enter');
+      }else await page.tap('#focusback');
+      await page.waitForSelector('#focuspanel',{state:'hidden'});
+      await page.waitForSelector('.trip .focusselect');
+    }
+  });
+}
