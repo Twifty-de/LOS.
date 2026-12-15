@@ -222,3 +222,155 @@ test('Defekte lokale Einträge blockieren Start und Nachbarhaltestellen nicht',a
   await page.tap('[data-home=board]');
   assert.match(await page.innerText('#results'),/gültige Wegzeiten/);
 });
+
+test('Querformat blättert erreichbare Abfahrten beider Haltestellen chronologisch', async t=>{
+  const page=await open(t);
+  await page.evaluate(()=>localStorage.setItem('los.nearby',JSON.stringify([
+    {id:'B',name:'Musterpark',walk:5,scooter:2}
+  ])));
+  await page.reload();
+  let count=12,broken=false;
+  const start=Date.now();
+  await page.route('https://**/*',route=>{
+    if(broken)return route.abort();
+    const second=new URL(route.request().url()).searchParams.get('name_dm')==='B';
+    const stopEvents=Array.from({length:count},(_,i)=>({
+      departureTimePlanned:new Date(start+(30+i*3+Number(second))*60000).toISOString(),
+      cancelled:second&&i===0,
+      location:{properties:{platformName:'Gleis 12'}},
+      transportation:{number:second?'U2':'U1',destination:{name:'Messezentrum am Botanischen Garten mit Anschluss an die Technische Hochschule'}}
+    }));
+    return respond(route,{locations:[stop('A','Nürnberg Langwasser Süd')],stopEvents});
+  });
+  await page.click('#standby');
+  await page.click('[data-home=board]');
+  await page.waitForSelector('.board-row');
+  const fits=()=>page.evaluate(()=>[document.documentElement,displaypanel,results].every(e=>
+    e.scrollHeight<=e.clientHeight+1&&e.scrollWidth<=e.clientWidth+1));
+  for(const [width,height] of screens){
+    await page.setViewportSize({width,height});
+    await page.waitForTimeout(100);
+    if(width<height){
+      assert.equal(await page.locator('.departure:visible').count(),10);
+      assert.equal(await page.locator('#boardpager:visible').count(),0);
+      continue;
+    }
+    for(const theme of ['mono','glass','timetable','oled','warm']){
+      await page.evaluate(theme=>{document.body.dataset.theme=theme;layoutBoard()},theme);
+      assert.ok(await fits(),theme+' '+width);
+      assert.match(await page.locator('.board-cancel:visible').innerText(),/Ausfall/);
+    }
+    const times=[];
+    await page.focus('#boardnext');
+    for(;;){
+      times.push(...await page.locator('.board-row:visible').evaluateAll(rows=>
+        rows.sort((a,b)=>a.offsetTop-b.offsetTop).map(r=>Number(r.dataset.time))));
+      assert.ok(await fits());
+      if(await page.locator('#boardnext').isDisabled())break;
+      await page.keyboard.press('Enter');
+    }
+    assert.equal(times.length,24);
+    assert.deepEqual(times,[...times].sort((a,b)=>a-b));
+    assert.equal(await page.evaluate(()=>document.activeElement.id),'boardprev');
+    while(await page.locator('#boardprev').isEnabled())await page.keyboard.press('Enter');
+  }
+  await page.setViewportSize({width:780,height:360});
+  broken=true;
+  await page.click('#refresh-visible');
+  await page.waitForSelector('.data-warning');
+  assert.match(await page.innerText('#status'),/unvollständig/);
+  assert.ok(await fits());
+  broken=false;count=1;
+  await page.click('#refresh-visible');
+  await page.waitForSelector('#boardpager',{state:'hidden'});
+  assert.equal(await page.locator('.board-row:visible').count(),2);
+  assert.equal(await page.locator('.data-warning').count(),0);
+  count=0;
+  await page.click('#refresh-visible');
+  await page.waitForSelector('.board-note');
+  assert.ok(await fits());
+  await page.click('#backpage');
+  await page.waitForSelector('#homepanel.active');
+});
+
+for(const [width,height] of [[800,480],[780,360]]){
+  test('Monitor hält neue Warnungen und ganze Zeilen im Sichtbereich bei '+width+' × '+height,async t=>{
+    const page=await open(t);
+    await page.setViewportSize({width,height});
+    await page.evaluate(()=>localStorage.setItem('los.nearby',JSON.stringify([
+      {id:'B',name:'Musterpark',walk:5,scooter:2}
+    ])));
+    await page.reload();
+    const start=Date.now();
+    let failure='',holdRequest,requests=0;
+    const lateRequest=new Promise(resolve=>{holdRequest=resolve;});
+    await page.route('https://**/*',route=>{
+      const url=new URL(route.request().url());
+      if(!url.pathname.endsWith('XML_DM_REQUEST'))return respond(route,{locations:[stop('A','Nürnberg Langwasser Süd')]});
+      requests++;
+      const second=url.searchParams.get('name_dm')==='B';
+      if(failure==='both')return route.abort();
+      if(failure==='late'&&second){holdRequest(route);return;}
+      const stopEvents=Array.from({length:20},(_,i)=>({
+        departureTimePlanned:new Date(start+(40+2*i+Number(second))*60000).toISOString(),
+        transportation:{number:'U1',destination:{name:'Westend'}}
+      }));
+      return respond(route,{stopEvents});
+    });
+    await page.click('#standby');
+    await page.click('[data-home=board]');
+    await page.waitForFunction(()=>document.querySelectorAll('#results section[data-received]').length===2);
+    async function check(warnings){
+      await page.waitForFunction(n=>document.querySelectorAll('#results .data-warning').length===n,warnings);
+      await page.evaluate(()=>new Promise(resolve=>requestAnimationFrame(()=>requestAnimationFrame(resolve))));
+      return page.evaluate(()=>{
+        const list=results.getBoundingClientRect();
+        const visible=[...results.querySelectorAll('.data-warning,.board-row')].filter(e=>e.offsetHeight);
+        const rows=visible.filter(e=>e.matches('.board-row'));
+        const next=results.querySelector('.board-row[hidden]');
+        const bottom=Math.max(...visible.map(e=>e.getBoundingClientRect().bottom));
+        return {
+          rows:rows.length,
+          whole:visible.every(e=>{
+            const r=e.getBoundingClientRect();
+            return r.top>=Math.max(0,list.top)-1&&r.bottom<=Math.min(innerHeight,list.bottom)+1&&
+              r.left>=0&&r.right<=innerWidth+1;
+          }),
+          fits:[document.documentElement,displaypanel,results].every(e=>
+            e.scrollWidth<=e.clientWidth+1&&e.scrollHeight<=e.clientHeight+1&&e.scrollTop===0&&e.scrollLeft===0),
+          full:!!next&&list.bottom-bottom<rows[0].offsetHeight
+        };
+      }).then(state=>{
+        assert.ok(state.rows>0&&state.fits&&state.whole&&state.full,JSON.stringify(state));
+        return state.rows;
+      });
+    }
+    const fresh=await check(0);
+    failure='both';
+    await page.click('#refresh-visible');
+    const both=await check(2);
+    failure='';
+    await page.click('#refresh-visible');
+    assert.equal(await check(0),fresh);
+
+    const previous=await page.locator('#results section').first().getAttribute('data-received');
+    failure='late';
+    await page.click('#refresh-visible');
+    await page.waitForFunction(last=>document.querySelector('#results section').dataset.received!==last,previous);
+    assert.equal(await check(0),fresh);
+    await (await lateRequest).abort();
+    const late=await check(1);
+
+    failure='';
+    await page.click('#refresh-visible');
+    assert.equal(await check(0),fresh);
+    const beforeAge=requests;
+    await page.evaluate(()=>{
+      for(const section of results.querySelectorAll('section'))section.dataset.received=Date.now()-121000;
+    });
+    const aged=await check(2);
+    assert.equal(requests,beforeAge);
+    assert.ok(both<fresh&&late<=fresh&&aged===both);
+    t.diagnostic('Sichtbare Abfahrten: frisch '+fresh+', beide Fehler '+both+', später Einzelfehler '+late+', Datenalter '+aged);
+  });
+}
