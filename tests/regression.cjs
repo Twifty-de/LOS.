@@ -3,7 +3,7 @@
 const {test, before, after} = require('node:test');
 const assert = require('node:assert/strict');
 const {chromium} = require('playwright');
-const url = 'http://127.0.0.1:8765/';
+const url = process.env.LOS_TEST_URL || 'http://127.0.0.1:8765/';
 const screens = [[1024,600],[800,480],[360,780],[780,360],[1440,900]];
 let browser;
 before(async () => {
@@ -127,6 +127,8 @@ test('Fahrt behält Abrufzeit, Verspätung und Ausfall trotz Verbindungsfehler',
   state='late';
   await page.evaluate(()=>load());
   assert.equal(await page.innerText('#focuscount'),'ANSCHLUSS VERPASST');
+  await page.tap('#altsearch');
+  await page.waitForFunction(()=>document.querySelector('#altstatus').textContent.includes('keine passende'));
   for (const [width,height] of screens){
     await page.setViewportSize({width,height});
     for(const theme of ['mono','timetable','oled','glass','warm']){
@@ -221,4 +223,70 @@ test('Defekte lokale Einträge blockieren Start und Nachbarhaltestellen nicht',a
   await page.tap('#standby');
   await page.tap('[data-home=board]');
   assert.match(await page.innerText('#results'),/gültige Wegzeiten/);
+});
+
+test('Alternative ab gewähltem Start erst nach bewusster Wahl öffnen', async t => {
+  const page=await open(t);
+  const start=Date.now();
+  const iso=m=>new Date(start+m*60000).toISOString();
+  const leg=(number,a,b,dep,arr)=>({origin:{name:a,departureTimePlanned:iso(dep)},
+    destination:{name:b,arrivalTimePlanned:iso(arr)},transportation:{number}});
+  const original={legs:[leg('U1','Start','Mitte',30,40),leg('U2','Mitte','Ziel',45,55)]};
+  const candidate={legs:[leg('U3','Start','Ziel',35,57)]};
+  const invalid=[original,{...candidate,isCancelled:true,legs:[leg('Bus','Start','Ziel',20,39)]},
+    {legs:[leg('U4','Start','Ziel',-2,20)]},
+    {legs:[leg('U5','Start','Mitte',20,32),leg('U6','Mitte','Ziel',31,43)]}];
+  let journeys=[original],state='ok',release,query;
+  await page.route('https://**/*',async route=>{
+    if(route.request().url().includes('STOPFINDER'))return respond(route,{locations:[
+      stop('A','Nürnberg Langwasser Süd'),stop('B','Nürnberg Hauptbahnhof')]});
+    query=new URL(route.request().url()).searchParams;
+    if(state==='error')return route.abort();
+    if(state==='slow')await new Promise(r=>release=r);
+    if(state==='old')return route.fulfill({json:{journeys},headers:{Age:'130','access-control-expose-headers':'Age','access-control-allow-origin':'*'}});
+    return respond(route,{journeys});
+  });
+  await page.tap('#standby');
+  await page.tap('[data-home=route-search]');
+  await page.locator('[data-target]').first().tap();
+  await page.locator('.trip .focusselect').first().tap();
+  journeys=[{...original,isCancelled:true}];
+  await page.tap('#focusrefresh');
+  await page.waitForFunction(()=>document.querySelector('#focuscount').textContent==='AUSFALL');
+  for(const [stateName,expected] of [['error','geladen'],['old','geladen'],['ok','keine passende']]){
+    journeys=invalid;state=stateName;
+    await page.tap('#altsearch');
+    await page.waitForFunction(s=>document.querySelector('#altstatus').textContent.includes(s),expected);
+    assert.equal(await page.isVisible('#altchoose'),false);
+  }
+  journeys=[...invalid,candidate];state='slow';
+  await page.tap('#altsearch');
+  await page.waitForFunction(()=>document.querySelector('#altstatus').textContent.includes('Suche ab'));
+  while(!release)await new Promise(r=>setTimeout(r,10));
+  assert.equal(await page.innerText('#focuscount'),'AUSFALL');
+  state='ok';release();
+  await page.waitForSelector('#altchoose');
+  assert.equal(query.get('name_origin'),'A');
+  assert.equal(query.get('name_destination'),'B');
+  assert.equal(query.get('itdTripDateTimeDepArr'),'dep');
+  assert.match(await page.innerText('#altstatus'),/Zuhause über .*Langwasser Süd.*U3/);
+  for(const [width,height] of screens){
+    await page.setViewportSize({width,height});
+    const button=await page.locator('#altsearch').boundingBox();
+    assert.ok(button.x>=0&&button.x+button.width<=width&&button.height>=44);
+    if(process.env.LOS_SCREENSHOTS&&[800,1024].includes(width))
+      await page.screenshot({path:process.env.LOS_SCREENSHOTS+'/alternative-'+width+'.png'});
+  }
+  await page.clock.setFixedTime(new Date(start+125000));
+  await page.tap('#altchoose');
+  assert.equal(await page.isVisible('#altchoose'),false);
+  await page.tap('#altsearch');
+  await page.tap('#altchoose');
+  assert.equal(await page.evaluate(()=>focusTrip.trip.rides[0].transportation.number),'U3');
+  assert.equal(await page.isVisible('#altsearch'),false);
+  await page.clock.setFixedTime(new Date(start+36*60000));
+  await page.waitForSelector('#altsearch');
+  assert.equal(await page.innerText('#focuscount'),'ABFAHRT VORBEI');
+  await page.tap('#altsearch');
+  await page.waitForFunction(()=>document.querySelector('#altstatus').textContent.includes('keine passende'));
 });
