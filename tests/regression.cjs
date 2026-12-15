@@ -222,3 +222,73 @@ test('Defekte lokale Einträge blockieren Start und Nachbarhaltestellen nicht',a
   await page.tap('[data-home=board]');
   assert.match(await page.innerText('#results'),/gültige Wegzeiten/);
 });
+
+test('Querformat blättert erreichbare Abfahrten beider Haltestellen chronologisch', async t=>{
+  const page=await open(t);
+  await page.evaluate(()=>localStorage.setItem('los.nearby',JSON.stringify([
+    {id:'B',name:'Musterpark',walk:5,scooter:2}
+  ])));
+  await page.reload();
+  let count=12,broken=false;
+  const start=Date.now();
+  await page.route('https://**/*',route=>{
+    if(broken)return route.abort();
+    const second=new URL(route.request().url()).searchParams.get('name_dm')==='B';
+    const stopEvents=Array.from({length:count},(_,i)=>({
+      departureTimePlanned:new Date(start+(30+i*3+Number(second))*60000).toISOString(),
+      cancelled:second&&i===0,
+      location:{properties:{platformName:'Gleis 12'}},
+      transportation:{number:second?'U2':'U1',destination:{name:'Messezentrum am Botanischen Garten mit Anschluss an die Technische Hochschule'}}
+    }));
+    return respond(route,{locations:[stop('A','Nürnberg Langwasser Süd')],stopEvents});
+  });
+  await page.click('#standby');
+  await page.click('[data-home=board]');
+  await page.waitForSelector('.board-row');
+  const fits=()=>page.evaluate(()=>[document.documentElement,displaypanel,results].every(e=>
+    e.scrollHeight<=e.clientHeight+1&&e.scrollWidth<=e.clientWidth+1));
+  for(const [width,height] of screens){
+    await page.setViewportSize({width,height});
+    await page.waitForTimeout(100);
+    if(width<height){
+      assert.equal(await page.locator('.departure:visible').count(),10);
+      assert.equal(await page.locator('#boardpager:visible').count(),0);
+      continue;
+    }
+    for(const theme of ['mono','glass','timetable','oled','warm']){
+      await page.evaluate(theme=>{document.body.dataset.theme=theme;layoutBoard()},theme);
+      assert.ok(await fits(),theme+' '+width);
+      assert.match(await page.locator('.board-cancel:visible').innerText(),/Ausfall/);
+    }
+    const times=[];
+    await page.focus('#boardnext');
+    for(;;){
+      times.push(...await page.locator('.board-row:visible').evaluateAll(rows=>
+        rows.sort((a,b)=>a.offsetTop-b.offsetTop).map(r=>Number(r.dataset.time))));
+      assert.ok(await fits());
+      if(await page.locator('#boardnext').isDisabled())break;
+      await page.keyboard.press('Enter');
+    }
+    assert.equal(times.length,24);
+    assert.deepEqual(times,[...times].sort((a,b)=>a-b));
+    assert.equal(await page.evaluate(()=>document.activeElement.id),'boardprev');
+    while(await page.locator('#boardprev').isEnabled())await page.keyboard.press('Enter');
+  }
+  await page.setViewportSize({width:780,height:360});
+  broken=true;
+  await page.click('#refresh-visible');
+  await page.waitForSelector('.data-warning');
+  assert.match(await page.innerText('#status'),/unvollständig/);
+  assert.ok(await fits());
+  broken=false;count=1;
+  await page.click('#refresh-visible');
+  await page.waitForSelector('#boardpager',{state:'hidden'});
+  assert.equal(await page.locator('.board-row:visible').count(),2);
+  assert.equal(await page.locator('.data-warning').count(),0);
+  count=0;
+  await page.click('#refresh-visible');
+  await page.waitForSelector('.board-note');
+  assert.ok(await fits());
+  await page.click('#backpage');
+  await page.waitForSelector('#homepanel.active');
+});
