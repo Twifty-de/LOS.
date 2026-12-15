@@ -363,6 +363,7 @@ body[data-theme="warm"] :is(.arrow,.walknote,.unknown,.planned){color:var(--los-
 #recentpanel>summary{min-height:44px;box-sizing:border-box}
 #settingspanel :is(button,input:not([type=checkbox]),select),#settingspanel #home-settings input[type=number]{min-height:44px}
 
+.board-row.next-reachable{box-shadow:inset 3px 0 var(--los-accent)}
 .board-time,#boardpager,.board-origin,.board-extra,.board-cancel{display:none}
 @media (orientation:landscape){
  body[data-page="board"]{box-sizing:border-box;height:100dvh;display:grid;grid-template-columns:minmax(0,1fr);grid-template-rows:auto minmax(0,1fr)}
@@ -386,7 +387,7 @@ body[data-theme="warm"] :is(.arrow,.walknote,.unknown,.planned){color:var(--los-
  #results.board .board-time small{font-size:inherit}
  #results.board .board-time::before{content:'Ab ';font-size:.75em;color:var(--los-muted)}
  #results.board .board-count{text-align:right;min-width:75px}
- #results.board .board-count .go:not(.expired .go)::before{content:'Los in ';font-size:.75em}
+
  #results.board .board-count .go{font-size:1em}
  #results.board .board-count .bar{display:none}
  body[data-page="board"] #boardpager:not([hidden]){grid-column:1/-1;display:flex;align-items:center;justify-content:center;gap:14px}
@@ -523,7 +524,24 @@ function renderRouteViz(t,target){
  return `<div class="routeviz"><div class="routehead"><div class="lines">${mobile?'<span class="routepic" role="img" aria-label="Aktueller Standort"><svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="7"/><circle cx="12" cy="12" r="2"/><path d="M12 2v3m0 14v3M2 12h3m14 0h3"/></svg></span>':routePictogram('home')}<span class="arrow">→</span>${badges(rides)}${hasWalk?'<span class="arrow">→</span>'+routePictogram('feet'):''}</div><div class="journeytime"><div class="times">${fmt(leaveAt)} <span class="arrow">→</span> <strong>${t.goalWalk?'ca. '+fmt(t.arr):time(t.last,'arrival')}</strong></div>${duration?`<div class="duration">Gesamt: <b>${t.goalWalk||mobile?'ca. ':''}${duration}</b></div>`:''}</div></div><div class="routepath">${rows.map((r,i)=>`<div class="routeitem ${r.segment} ${i===rows.length-1?'last':''}" style="--segment:${r.c||'#8996a5'}"><span class="track"><span class="node"></span></span><div class="label"><b>${esc(r.name)}</b><div class="sub">${r.detail}</div></div></div>`).join('')}</div>${rides.flatMap(l=>l.dbNotes||[]).map(n=>`<div class="notice">${esc(n)}</div>`).join('')}</div>`;
 }
 function countdownText(sec){if(sec>=3600)return Math.floor(sec/3600)+' h '+String(Math.floor(sec%3600/60)).padStart(2,'0')+' min';return String(Math.floor(sec/60)).padStart(2,'0')+':'+String(sec%60).padStart(2,'0')}
-function tick(){checkFreshness();$('clock').textContent=new Date().toLocaleTimeString('de-DE',{hour:'2-digit',minute:'2-digit',second:'2-digit',hourCycle:'h23',timeZone:'Europe/Berlin'});document.querySelectorAll('[data-go]').forEach(e=>{let remaining=Number(e.dataset.go)-Date.now();let sec=Math.max(0,Math.ceil(remaining/1000));e.textContent=remaining<0?'Zu spät':sec===0?'JETZT':countdownText(sec);e.classList.toggle('soon',sec<=300&&sec>30);e.classList.toggle('urgent',sec<=30&&remaining>=0);e.closest('.trip,.departure')?.classList.toggle('expired',remaining<0);let bar=e.parentElement.querySelector('.bar i');if(bar){bar.style.width=Math.min(100,sec/900*100)+'%';bar.style.background=sec<=30?'var(--los-danger)':sec<=300?'var(--los-warn)':'var(--los-accent)'}})}$('full').onclick=async()=>{try{if(document.fullscreenElement)await document.exitFullscreen();else await document.documentElement.requestFullscreen()}catch(e){$('full').textContent='Vollbild nicht verfügbar'}};function setMode(m){mode=m;savePrefs();$('modewalk').setAttribute('aria-pressed',String(m==='walk'));$('modescooter').setAttribute('aria-pressed',String(m==='scooter'));load()}$('modewalk').onclick=()=>setMode('walk');$('modescooter').onclick=()=>setMode('scooter');$('refresh').onclick=load;setInterval(()=>{if(shell==='app'||shell==='focus')tick()},1000);setInterval(()=>{if(shell==='app'||shell==='focus')load();},60000);tick();
+function updateBoardRecommendation(now){
+ let next=null;
+ for(const row of document.querySelectorAll('.board-row[data-forecast]:not(.stale .board-row)')){
+  if(Number(row.querySelector('[data-go]').dataset.go)<now)continue;
+  if(!next||Number(row.dataset.time)<Number(next.dataset.time))next=row;
+ }
+ for(const row of document.querySelectorAll('.board-row.next-reachable')){
+  if(row!==next){row.classList.remove('next-reachable');row.querySelector('.board-count small').textContent=fmt(Number(row.querySelector('[data-go]').dataset.go))+' Uhr los';}
+ }
+ if(next&&!next.classList.contains('next-reachable')){
+  next.classList.add('next-reachable');
+  next.querySelector('.board-count small').textContent='Nächste Fahrt ✓';
+ }
+}
+function tick(){checkFreshness();const now=Date.now();updateBoardRecommendation(now);$('clock').textContent=new Date().toLocaleTimeString('de-DE',{hour:'2-digit',minute:'2-digit',second:'2-digit',hourCycle:'h23',timeZone:'Europe/Berlin'});document.querySelectorAll('[data-go]').forEach(e=>{let remaining=Number(e.dataset.go)-now;let sec=Math.max(0,Math.ceil(remaining/1000));const board=e.closest('.board-row');if(board){
+ const minutes=Math.floor(remaining/60000);
+ e.textContent=board.closest('.stale')?'Stand veraltet':remaining<0?'Loszeit vorbei':minutes<1?'Jetzt los':'In '+minutes+' Min. los';
+ }else e.textContent=remaining<0?'Zu spät':sec===0?'JETZT':countdownText(sec);const confirmed=!board||(board.hasAttribute('data-forecast')&&!board.closest('.stale'));e.classList.toggle('soon',confirmed&&sec<=300&&sec>30);e.classList.toggle('urgent',confirmed&&sec<=30&&remaining>=0);e.closest('.trip,.departure')?.classList.toggle('expired',remaining<0);let bar=e.parentElement.querySelector('.bar i');if(bar){bar.style.width=Math.min(100,sec/900*100)+'%';bar.style.background=sec<=30?'var(--los-danger)':sec<=300?'var(--los-warn)':'var(--los-accent)'}})}$('full').onclick=async()=>{try{if(document.fullscreenElement)await document.exitFullscreen();else await document.documentElement.requestFullscreen()}catch(e){$('full').textContent='Vollbild nicht verfügbar'}};function setMode(m){mode=m;savePrefs();$('modewalk').setAttribute('aria-pressed',String(m==='walk'));$('modescooter').setAttribute('aria-pressed',String(m==='scooter'));load()}$('modewalk').onclick=()=>setMode('walk');$('modescooter').onclick=()=>setMode('scooter');$('refresh').onclick=load;setInterval(()=>{if(shell==='app'||shell==='focus')tick()},1000);setInterval(()=>{if(shell==='app'||shell==='focus')load();},60000);tick();
 const dbbase='https://apis.deutschebahn.com/db-api-marketplace/apis/';
 let dbBusy=false, dbRaw=null;
 let dbFresh=0;
@@ -795,10 +813,10 @@ const departures=rows.map(x=>{
  const platform=x.d.location?.properties?.platformName||x.d.location?.platformName;
  const origin=esc(n.name)+(platform?' · '+esc(platform):'');
  const direction=x.tr.destination?.name||x.tr.destination?.disassembledName||'Richtung unbekannt';
- return '<div class="board-row '+type+'" data-time="'+x.t+'"><div>'+badges([{transportation:x.tr}])+'</div><div><b>'+esc(direction)+'</b><span class="board-origin">'+origin+'</span><small class="portrait-time">'+timeStatus(x.p,x.e)+'</small></div><div class="board-time"><small>'+timeStatus(x.p,x.e)+'</small></div><div class="board-count">'+(canceled?'Ausfall':'<div class="go" data-go="'+(x.t-w*60000)+'"></div><small>'+fmt(x.t-w*60000)+' Uhr los</small><div class="bar"><i></i></div>')+'</div></div>';
+ return '<div class="board-row '+type+'" '+(!canceled&&Number.isFinite(Date.parse(x.e))?'data-forecast ':'')+'data-time="'+x.t+'"><div>'+badges([{transportation:x.tr}])+'</div><div><b>'+esc(direction)+'</b><span class="board-origin">'+origin+'</span><small class="portrait-time">Ab '+timeStatus(x.p,x.e)+'</small></div><div class="board-time"><small>'+timeStatus(x.p,x.e)+'</small></div><div class="board-count">'+(canceled?'Ausfall':'<div class="go" data-go="'+(x.t-w*60000)+'"></div><small>'+fmt(x.t-w*60000)+(Number.isFinite(Date.parse(x.e))?' Uhr los':' laut Plan')+'</small><div class="bar"><i></i></div>')+'</div></div>';
 }).join('');
 const markup='<h2>'+esc(n.name.replace(/^Nürnberg /,''))+'</h2><div class="stopmeta">'+n[mode]+' min Weg · '+buffer+' min Puffer · Abfahrt / Los in</div>'+departures+(!active?'<p class="board-note" data-stop="'+esc(n.name)+'">Derzeit keine erreichbaren Abfahrten gefunden.</p>':'');
-if(sec.dataset.boardSignature!==markup){sec.innerHTML=markup;sec.dataset.boardSignature=markup;}tick();layoutBoard()}catch(e){if(g!==generation)return;failures++;markStale(sec,'Abfahrten momentan nicht verfügbar. Bitte erneut laden.');}}));if(g===generation)$('status').textContent=failures?'⚠ Abruf unvollständig':'Fahrplandaten · Stand '+fmt(Date.now())}
+if(sec.dataset.boardSignature!==markup){sec.innerHTML=markup;sec.dataset.boardSignature=markup;}tick();layoutBoard()}catch(e){if(g!==generation)return;failures++;markStale(sec,'Abfahrten momentan nicht verfügbar. Bitte erneut laden.');tick();}}));if(g===generation)$('status').textContent=failures?'⚠ Abruf unvollständig':'Fahrplandaten · Stand '+fmt(Date.now())}
 
 const routeModels=new Map(),expandedTrips=new Map();let showExtraTrips=false;
 const epoch=v=>Date.parse(v);

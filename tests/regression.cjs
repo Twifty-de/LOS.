@@ -374,3 +374,57 @@ for(const [width,height] of [[800,480],[780,360]]){
     t.diagnostic('Sichtbare Abfahrten: frisch '+fresh+', beide Fehler '+both+', später Einzelfehler '+late+', Datenalter '+aged);
   });
 }
+
+test('Empfehlung wechselt am Loszeitpunkt über Haltestellen und Seiten hinweg', async t=>{
+  const page=await open(t);
+  const start=new Date('2026-05-05T08:00:00Z');
+  await page.clock.setFixedTime(start);
+  await page.evaluate(()=>localStorage.setItem('los.nearby',JSON.stringify([
+    {id:'B',name:'Musterpark',walk:5,scooter:2}
+  ])));
+  await page.reload();
+  let failure=false;
+  await page.route('https://**/*',route=>{
+    const u=new URL(route.request().url());
+    if(!u.pathname.endsWith('XML_DM_REQUEST'))return respond(route,{locations:[stop('A','Nürnberg Langwasser Süd')]});
+    const second=u.searchParams.get('name_dm')==='B';
+    if(second&&failure)return route.abort();
+    const event=(minutes,name,forecast=true,cancelled=false)=>{
+      const time=new Date(+start+minutes*60000).toISOString();
+      return {departureTimePlanned:time,departureTimeEstimated:forecast?time:undefined,cancelled,
+        transportation:{number:second?'U2':'U1',destination:{name}}};
+    };
+    return respond(route,{stopEvents:second?[
+      event(8,'Nur Fahrplan',false),event(10,'Entfällt',true,true),event(22,'Musterhafen')
+    ]:[event(16,'Puffer unterschritten'),event(19,'Musterwald'),
+      ...Array.from({length:12},(_,i)=>event(20+i,'Planfahrt '+i,false))]});
+  });
+  await page.setViewportSize({width:800,height:480});
+  await page.tap('#standby');
+  await page.tap('[data-home=board]');
+  const pick=page.locator('.next-reachable');
+  await page.waitForSelector('.next-reachable');
+  assert.match(await pick.innerText(),/Musterwald/);
+  assert.match(await pick.innerText(),/In 2 Min. los/);
+  assert.equal(await page.getByText('Puffer unterschritten').count(),0);
+  for(const width of [800,1024]){
+    await page.setViewportSize({width,height:width===800?480:600});
+    await page.evaluate(()=>layoutBoard());
+    if(process.env.MONITOR_SCREENSHOTS)await page.screenshot({path:'docs/monitor-loszeit-'+width+'.png'});
+  }
+  await page.tap('#boardnext');
+  const range=await page.innerText('#boardrange');
+  await page.clock.setFixedTime(new Date(+start+60000));
+  await page.tap('#refresh-visible');
+  await page.waitForFunction(()=>[...document.querySelectorAll('#results section')].every(s=>Number(s.dataset.received)===Date.now()));
+  await page.clock.setFixedTime(new Date(+start+120000));
+  await page.waitForFunction(()=>document.querySelector('.next-reachable .go')?.textContent==='Jetzt los');
+  assert.match(await pick.textContent(),/Musterwald/);
+  await page.clock.setFixedTime(new Date(+start+120001));
+  await page.waitForFunction(()=>document.querySelector('.next-reachable')?.textContent.includes('Musterhafen'));
+  assert.equal(await page.innerText('#boardrange'),range);
+  failure=true;
+  await page.tap('#refresh-visible');
+  await page.waitForSelector('.data-warning');
+  assert.equal(await pick.count(),0);
+});
