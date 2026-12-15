@@ -642,6 +642,7 @@ test('Alternative ab gewähltem Start erst nach bewusster Wahl öffnen', async t
   await page.tap('[data-home=route-search]');
   await page.locator('[data-target]').first().tap();
   await page.locator('.trip .focusselect').first().tap();
+  assert.match(await page.innerText('#focusstatus'),/^VGN · Stand \d{2}:\d{2}$/);
   journeys=[{...original,isCancelled:true}];
   await page.tap('#focusrefresh');
   await page.waitForFunction(()=>document.querySelector('#focuscount').textContent==='AUSFALL');

@@ -1030,7 +1030,8 @@ function paintFocusStatus(){
  else if(f.status==='missing')msg='Fahrt nicht eindeutig erneut gefunden · letzter Stand '+fmt(f.last);
  else if(f.status==='error')msg='Abruf fehlgeschlagen · letzter Stand '+fmt(f.last);
  else if(old)msg='Daten älter als 2 Minuten · Stand '+fmt(f.last);
- else msg='VGN / ggf. DB · Stand '+fmt(f.last)+' · Abruf alle 60 Sek.';
+ else if($('dbenable').checked)msg='VGN / ggf. DB · Stand '+fmt(f.last)+' · Abruf alle 60 Sek.';
+ else msg='VGN · Stand '+fmt(f.last);
  if(el.textContent!==msg)el.textContent=msg;
  const cls=f.status==='cancel'?'bad':f.status!=='ok'||old?'warn':'';
  if(el.className!==cls)el.className=cls;
