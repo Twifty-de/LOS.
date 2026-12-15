@@ -428,3 +428,51 @@ test('Empfehlung wechselt am Loszeitpunkt über Haltestellen und Seiten hinweg',
   await page.waitForSelector('.data-warning');
   assert.equal(await pick.count(),0);
 });
+
+test('Empfehlung ab Fahrt sechs bleibt kompakt und lange Ziele passen bei Statuswechseln', async t=>{
+  const page=await open(t);
+  await page.setViewportSize({width:360,height:780});
+  const now=new Date('2026-05-05T08:00:00Z');
+  await page.clock.setFixedTime(now);
+  const longName='Musterzentrum am Botanischen Garten mit Anschluss zur Technischen Hochschule';
+  await page.route('https://**/*',route=>respond(route,{
+    locations:[stop('A','Nürnberg Langwasser Süd')],
+    stopEvents:Array.from({length:14},(_,i)=>{
+      const time=new Date(+now+17*60000+i*1000).toISOString();
+      return {departureTimePlanned:time,departureTimeEstimated:i>=5?time:undefined,
+        transportation:{number:'U1',destination:{name:longName+' '+(i+1)}}};
+    })
+  }));
+  await page.tap('#standby');
+  await page.tap('[data-home=board]');
+  const pick=page.locator('.next-reachable:visible');
+  await pick.waitFor();
+  assert.equal(await pick.locator('b').textContent(),longName+' 6');
+  assert.equal(await pick.locator('.board-count small').textContent(),'Empfehlung');
+  assert.equal(await page.locator('.departure:visible').count(),5);
+  await page.setViewportSize({width:800,height:480});
+  await page.tap('#boardnext');
+  const range=await page.innerText('#boardrange');
+  const pageIndex=await page.evaluate(()=>boardPage);
+  async function wholeRows(){
+    assert.equal(await page.evaluate(()=>boardPage),pageIndex);
+    assert.ok(await page.locator('.board-row:visible').evaluateAll(rows=>{
+      const box=document.querySelector('#results').getBoundingClientRect();
+      return rows.length>0&&rows.every(row=>{
+        const rect=row.getBoundingClientRect();
+        return rect.top>=box.top-1&&rect.bottom<=box.bottom+1;
+      });
+    }));
+  }
+  await wholeRows();
+  await page.clock.setFixedTime(new Date(+now+5500));
+  await page.waitForFunction(()=>document.querySelector('.next-reachable b')?.textContent.endsWith(' 7'));
+  await wholeRows();
+  assert.equal(await page.innerText('#boardrange'),range);
+  await page.clock.setFixedTime(new Date(+now+120001));
+  await page.waitForSelector('.data-warning');
+  await page.waitForFunction(()=>document.querySelector('.board-count .go')?.textContent==='Stand veraltet');
+  await page.evaluate(()=>new Promise(resolve=>requestAnimationFrame(()=>requestAnimationFrame(resolve))));
+  await wholeRows();
+  assert.equal(await page.locator('.board-count small:visible').count(),0);
+});

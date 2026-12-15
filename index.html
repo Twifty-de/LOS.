@@ -363,6 +363,11 @@ body[data-theme="warm"] :is(.arrow,.walknote,.unknown,.planned){color:var(--los-
 #recentpanel>summary{min-height:44px;box-sizing:border-box}
 #settingspanel :is(button,input:not([type=checkbox]),select),#settingspanel #home-settings input[type=number]{min-height:44px}
 
+#results.board .stale .board-count small{visibility:hidden}
+@media (orientation: portrait){
+ #results.board .board-extra.next-reachable{display:grid}
+ #results.board section:has(.board-extra.next-reachable) .departure:nth-child(5 of .departure){display:none}
+}
 .board-row.next-reachable{box-shadow:inset 3px 0 var(--los-accent)}
 .board-time,#boardpager,.board-origin,.board-extra,.board-cancel{display:none}
 @media (orientation:landscape){
@@ -386,7 +391,7 @@ body[data-theme="warm"] :is(.arrow,.walknote,.unknown,.planned){color:var(--los-
  #results.board .board-time{display:block;grid-column:3;grid-row:1;font-variant-numeric:tabular-nums;font-weight:700}
  #results.board .board-time small{font-size:inherit}
  #results.board .board-time::before{content:'Ab ';font-size:.75em;color:var(--los-muted)}
- #results.board .board-count{text-align:right;min-width:75px}
+ #results.board .board-count{text-align:right;width:8em;font-variant-numeric:tabular-nums}
 
  #results.board .board-count .go{font-size:1em}
  #results.board .board-count .bar{display:none}
@@ -535,7 +540,7 @@ function updateBoardRecommendation(now){
  }
  if(next&&!next.classList.contains('next-reachable')){
   next.classList.add('next-reachable');
-  next.querySelector('.board-count small').textContent='Nächste Fahrt ✓';
+  next.querySelector('.board-count small').textContent='Empfehlung';
  }
 }
 function tick(){checkFreshness();const now=Date.now();updateBoardRecommendation(now);$('clock').textContent=new Date().toLocaleTimeString('de-DE',{hour:'2-digit',minute:'2-digit',second:'2-digit',hourCycle:'h23',timeZone:'Europe/Berlin'});document.querySelectorAll('[data-go]').forEach(e=>{let remaining=Number(e.dataset.go)-now;let sec=Math.max(0,Math.ceil(remaining/1000));const board=e.closest('.board-row');if(board){
