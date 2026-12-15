@@ -270,3 +270,87 @@ test('Später VGN-Ausfall lässt die gewählte Photon-Adresse bedienbar',async t
   assert.match(await page.innerText('#suggestions'),/VGN gerade nicht erreichbar/);
   assert.match(await page.locator(':focus').innerText(),/Königstraße 12\nAdresse/);
 });
+
+for(const control of ['.search-filter','.search-more']){
+  test('Späte Antwort erhält den Tastaturfokus auf '+control,async t=>{
+    const page=await open(t);
+    let release;
+    const delayed=new Promise(resolve=>{release=resolve});
+    t.after(release);
+    await page.route('https://**/*',async route=>{
+      if(route.request().url().includes('STOPFINDER')){
+        await delayed;
+        return respond(route,{locations:[stop('Z','Ziel Bahnhof')]});
+      }
+      return respond(route,{features:Array.from({length:8},(_,i)=>feature({
+        name:'Ziel '+i,osm_key:i?'amenity':'railway',osm_value:i?'dentist':'station',city:'Nürnberg'
+      }))});
+    });
+    await page.tap('#standby');
+    await page.tap('[data-home=route-search]');
+    await page.fill('#destination','Ziel');
+    await page.waitForSelector(control);
+    const target=control==='.search-filter'?page.getByRole('button',{name:'Haltestellen',exact:true}):page.locator(control);
+    for(let i=0;i<20&&!await target.evaluate(el=>el===document.activeElement);i++)await page.keyboard.press('Tab');
+    assert.ok(await target.evaluate(el=>el===document.activeElement));
+    release();
+    await page.waitForSelector('#suggestions[aria-busy=false] .search-hit');
+    assert.ok(await target.evaluate(el=>el===document.activeElement));
+    await page.keyboard.press('Enter');
+    if(control==='.search-more')assert.equal(await page.locator('.search-hit').count(),9);
+    else assert.equal(await target.getAttribute('aria-pressed'),'true');
+  });
+}
+
+test('Update von 0.49.1 über den Dialog, Offline-Neustart mit Favorit und Theme',async t=>{
+  const {execFileSync,spawn}=require('node:child_process');
+  const {mkdtempSync,writeFileSync,copyFileSync,rmSync}=require('node:fs');
+  const {join}=require('node:path');
+  const dir=mkdtempSync(join(require('node:os').tmpdir(),'los-update-'));
+  const files=['index.html','sw.js','version.json','manifest.webmanifest','icon-192.png','icon-512.png'];
+  for(const file of files)writeFileSync(join(dir,file),execFileSync('git',['show','8ece041:'+file]));
+  const server=spawn('python3',['-u','-m','http.server','0','--bind','127.0.0.1','--directory',dir]);
+  t.after(()=>{server.kill();rmSync(dir,{recursive:true,force:true})});
+  const line=await new Promise((resolve,reject)=>{server.stdout.once('data',resolve);server.once('error',reject)});
+  const origin='http://127.0.0.1:'+String(line).match(/port (\d+)/)[1]+'/';
+  const context=await browser.newContext({hasTouch:true,reducedMotion:'reduce'});
+  t.after(()=>context.close());
+  const page=await context.newPage();
+  page.setDefaultTimeout(5000);
+  await page.goto(origin);
+  assert.equal(await page.evaluate(()=>APP_VERSION),'0.49.1');
+  await page.waitForFunction(()=>navigator.serviceWorker.controller);
+  await page.route('https://**/*',route=>respond(route,{locations:[],journeys:[]}));
+  await page.tap('#standby');
+  await page.tap('[data-home=route-search]');
+  await page.locator('[data-target]').first().tap();
+  await page.tap('#backpage');
+  await page.tap('#recentpanel summary');
+  await page.tap('#savedtargets button[aria-pressed=false]');
+  await page.tap('#backpage');
+  await page.tap('#homesetup');
+  await page.tap('#theme-panel summary');
+  await page.tap('[data-design=warm]');
+  for(const file of files)copyFileSync(file,join(dir,file));
+  await page.tap('#updatecheck');
+  await page.waitForSelector('#updatebar:not([hidden])');
+  assert.match(await page.innerText('#updatemeta'),/0\.49\.2/);
+  await page.tap('#updateapply');
+  await page.waitForURL(/updated=/);
+  assert.equal(await page.evaluate(()=>APP_VERSION),'0.49.2');
+  const keys=()=>page.evaluate(()=>caches.keys());
+  const deadline=Date.now()+5000;
+  while((await keys()).includes('los-shell-v0491')&&Date.now()<deadline)await new Promise(resolve=>setTimeout(resolve,50));
+  assert.deepEqual(await keys(),['los-shell-v0492']);
+  await context.setOffline(true);
+  await page.close();
+  const offline=await context.newPage();
+  await offline.goto(origin);
+  await offline.tap('#standby');
+  await offline.tap('[data-home=route-search]');
+  await offline.tap('#recentpanel summary');
+  assert.match(await offline.innerText('#savedtargets'),/Hauptbahnhof/);
+  assert.equal(await offline.locator('#savedtargets button[aria-pressed=true]').count(),1);
+  assert.equal(await offline.getAttribute('body','data-theme'),'warm');
+  assert.equal(await offline.evaluate(()=>APP_VERSION),'0.49.2');
+});
