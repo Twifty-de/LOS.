@@ -1,4 +1,4 @@
-const VERSION='0.49.0',CACHE='los-shell-v049-usability';
+const VERSION='0.49.1',CACHE='los-shell-v0491';
 const FILES=['./index.html','./manifest.webmanifest','./version.json','./icon-192.png','./icon-512.png'];
 self.addEventListener('install',event=>event.waitUntil((async()=>{
  const entries=await Promise.all(FILES.map(async path=>{const url=new URL(path,self.registration.scope),response=await fetch(new Request(url,{cache:'reload'}));if(!response.ok)throw Error('Missing '+path);return [url,response]}));
